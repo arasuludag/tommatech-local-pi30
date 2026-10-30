@@ -16,7 +16,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import BATTERY_TYPE_MAP, DOMAIN, INPUT_RANGE_MAP, MODE_MAP
+from .const import (
+    BATTERY_TRACKING_ENTITIES, BATTERY_TYPE_MAP, DOMAIN, INPUT_RANGE_MAP, MODE_MAP,
+)
 from .entity import InverterEntity
 
 V = UnitOfElectricPotential.VOLT
@@ -188,6 +190,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
                            lambda d: d.get("pn"), icon="mdi:wifi", category=DIAG,
                            enabled_default=False),
     ]
+    if not coordinator.battery_tracking:
+        untracked = {f"{entry.entry_id}_{k}" for k in BATTERY_TRACKING_ENTITIES["sensor"]}
+        entities = [e for e in entities if e.unique_id not in untracked]
     add_entities(entities)
 
 

@@ -18,8 +18,9 @@
     "step": {
       "init": {
         "title": "Battery tracking",
-        "description": "Tunables for the coulomb-counted SOC and charge-stage detection. Applied immediately; the inverter connection is not interrupted.",
+        "description": "Coulomb-counted SOC and charge-stage detection, built for lead-acid banks without a BMS. Tunables apply immediately without interrupting the inverter connection; switching tracking on or off reloads the integration.",
         "data": {
+          "battery_tracking": "Battery tracking (lead-acid bank without a BMS)",
           "bank_capacity_ah": "Bank capacity (Ah)",
           "charge_efficiency": "Charge (coulombic) efficiency",
           "tail_current_fraction": "Absorption tail current, as a fraction of capacity",
@@ -30,6 +31,7 @@
           "inverter_idle_w": "Inverter idle draw (W)"
         },
         "data_description": {
+          "battery_tracking": "Adds the counted SOC, net power, charge stage and absorption entities. Turn it off if a BMS reports the bank's charge to the inverter (typical for lithium): the inverter's own Battery SOC is then the better figure, and the absorption logic here is for lead-acid. Turning it off removes those entities; turning it back on restores them with the counter where it stopped.",
           "bank_capacity_ah": "Total amp-hours at the C10 rate, e.g. two parallel strings of 200 Ah blocks = 400 Ah.",
           "charge_efficiency": "Fraction of charge current that reaches storage. ~0.90 for lead-acid; the daily re-zero at absorption absorbs any error.",
           "tail_current_fraction": "0.02 = C/50, i.e. 8 A on a 400 Ah bank. Absorption counts as finished once acceptance falls below this.",

@@ -155,6 +155,7 @@ CONF_TAIL_CURRENT_FRACTION = "tail_current_fraction"
 CONF_PLATEAU_TOLERANCE_V = "plateau_tolerance_v"
 CONF_ABSORPTION_HOLD_MIN = "absorption_hold_min"
 CONF_PINNED_HOLD_MIN = "pinned_hold_min"
+CONF_BATTERY_TRACKING = "battery_tracking"
 
 DEFAULT_BANK_CAPACITY_AH = 400.0
 DEFAULT_CHARGE_EFFICIENCY = 0.90
@@ -164,6 +165,19 @@ DEFAULT_TAIL_CURRENT_FRACTION = 0.02   # C/50 -> 8 A on a 400 Ah bank
 DEFAULT_PLATEAU_TOLERANCE_V = 0.35   # unit wanders ~+/-0.3 V off setpoint
 DEFAULT_ABSORPTION_HOLD_MIN = 15
 DEFAULT_PINNED_HOLD_MIN = 10
+DEFAULT_BATTERY_TRACKING = True
+
+# Entities that exist only while battery tracking is on, keyed by platform.
+# A bank with a BMS gets a better SOC from it, and the absorption logic is for
+# lead-acid, so turning tracking off removes these rather than leaving them
+# behind as permanently unavailable.
+BATTERY_TRACKING_ENTITIES = {
+    "sensor": (
+        "battery_soc_counted", "battery_net_power", "days_since_absorption",
+        "absorption_minutes_today", "battery_charge_stage",
+    ),
+    "binary_sensor": ("absorption_complete_today", "voltage_pinned"),
+}
 
 MODE_MAP = {
     "P": "Power on", "S": "Standby", "L": "Line", "B": "Battery",

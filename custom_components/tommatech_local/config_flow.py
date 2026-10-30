@@ -9,11 +9,12 @@ from homeassistant.config_entries import (
 from homeassistant.core import callback
 
 from .const import (
-    CONF_ABSORPTION_HOLD_MIN, CONF_BANK_CAPACITY_AH, CONF_CHARGE_EFFICIENCY,
-    CONF_DEVADDR, CONF_HOST, CONF_INVERTER_EFFICIENCY, CONF_INVERTER_IDLE_W,
-    CONF_PINNED_HOLD_MIN, CONF_PLATEAU_TOLERANCE_V,
+    CONF_ABSORPTION_HOLD_MIN, CONF_BANK_CAPACITY_AH, CONF_BATTERY_TRACKING,
+    CONF_CHARGE_EFFICIENCY, CONF_DEVADDR, CONF_HOST, CONF_INVERTER_EFFICIENCY,
+    CONF_INVERTER_IDLE_W, CONF_PINNED_HOLD_MIN, CONF_PLATEAU_TOLERANCE_V,
     CONF_TAIL_CURRENT_FRACTION, DEFAULT_ABSORPTION_HOLD_MIN,
-    DEFAULT_BANK_CAPACITY_AH, DEFAULT_CHARGE_EFFICIENCY, DEFAULT_DEVADDR,
+    DEFAULT_BANK_CAPACITY_AH, DEFAULT_BATTERY_TRACKING,
+    DEFAULT_CHARGE_EFFICIENCY, DEFAULT_DEVADDR,
     DEFAULT_INVERTER_EFFICIENCY, DEFAULT_INVERTER_IDLE_W,
     DEFAULT_PINNED_HOLD_MIN, DEFAULT_PLATEAU_TOLERANCE_V,
     DEFAULT_TAIL_CURRENT_FRACTION, DOMAIN,
@@ -50,7 +51,8 @@ class TommatechLocalOptionsFlow(OptionsFlow):
     """Tunables for the coulomb counter and charge-stage detection.
 
     Applied live — changing them does not drop the collector session. See
-    battery.py for what each one gates.
+    battery.py for what each one gates. The one exception is the tracking
+    switch itself, which reloads the entry.
     """
 
     async def async_step_init(self, user_input=None) -> ConfigFlowResult:
@@ -60,6 +62,10 @@ class TommatechLocalOptionsFlow(OptionsFlow):
         options = self.config_entry.options
         schema = vol.Schema(
             {
+                vol.Optional(
+                    CONF_BATTERY_TRACKING,
+                    default=options.get(CONF_BATTERY_TRACKING, DEFAULT_BATTERY_TRACKING),
+                ): bool,
                 vol.Optional(
                     CONF_BANK_CAPACITY_AH,
                     default=options.get(CONF_BANK_CAPACITY_AH, DEFAULT_BANK_CAPACITY_AH),

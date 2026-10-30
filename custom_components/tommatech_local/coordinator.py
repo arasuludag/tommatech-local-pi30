@@ -23,11 +23,11 @@ from homeassistant.util import dt as dt_util
 
 from .battery import BatteryConfig, BatteryTracker
 from .const import (
-    CONF_ABSORPTION_HOLD_MIN, CONF_BANK_CAPACITY_AH, CONF_CHARGE_EFFICIENCY,
-    CONF_INVERTER_EFFICIENCY, CONF_INVERTER_IDLE_W, CONF_PINNED_HOLD_MIN,
-    CONF_PLATEAU_TOLERANCE_V, CONF_TAIL_CURRENT_FRACTION,
+    CONF_ABSORPTION_HOLD_MIN, CONF_BANK_CAPACITY_AH, CONF_BATTERY_TRACKING,
+    CONF_CHARGE_EFFICIENCY, CONF_INVERTER_EFFICIENCY, CONF_INVERTER_IDLE_W,
+    CONF_PINNED_HOLD_MIN, CONF_PLATEAU_TOLERANCE_V, CONF_TAIL_CURRENT_FRACTION,
     DEFAULT_ABSORPTION_HOLD_MIN, DEFAULT_BANK_CAPACITY_AH,
-    DEFAULT_CHARGE_EFFICIENCY, DEFAULT_INVERTER_EFFICIENCY,
+    DEFAULT_BATTERY_TRACKING, DEFAULT_CHARGE_EFFICIENCY, DEFAULT_INVERTER_EFFICIENCY,
     DEFAULT_INVERTER_IDLE_W, DEFAULT_PINNED_HOLD_MIN,
     DEFAULT_PLATEAU_TOLERANCE_V, DEFAULT_TAIL_CURRENT_FRACTION,
     DEFAULT_TCP_PORT, DEFAULT_UDP_PORT, DEVICE_STATUS_BITS, DOMAIN,
@@ -82,6 +82,12 @@ def battery_config_from_options(options: Mapping[str, Any]) -> BatteryConfig:
     )
 
 
+def battery_tracking_enabled(options: Mapping[str, Any]) -> bool:
+    """Whether the charge tracker runs. Absent from installs that predate the
+    switch, which therefore keep tracking."""
+    return bool(options.get(CONF_BATTERY_TRACKING, DEFAULT_BATTERY_TRACKING))
+
+
 def _parse_int_list(raw: str) -> list[int]:
     """Parse a PI30 capability list ('002 010 020 ...') into ints."""
     out: list[int] = []
@@ -113,7 +119,13 @@ class InverterCoordinator:
         self.hass = hass
         self.host = host
         self.devaddr = devaddr
-        self.battery = BatteryTracker(battery_config_from_options(options or {}))
+        options = options or {}
+        # Fixed for the coordinator's lifetime: switching it changes which
+        # entities exist, so the entry reloads instead (see __init__.py).
+        # While off, the tracker is never fed and its stored state is left
+        # exactly as it was.
+        self.battery_tracking = battery_tracking_enabled(options)
+        self.battery = BatteryTracker(battery_config_from_options(options))
         self._battery_store: Store = Store(
             hass, BATTERY_STORAGE_VERSION, f"{DOMAIN}.{entry_id}.battery"
         )
@@ -306,7 +318,8 @@ class InverterCoordinator:
             if len(parts) > 16:
                 parsed["status_bits"] = _parse_status_bits(parts[16])
             self.data["GS"] = parsed
-            self._update_battery(parsed)
+            if self.battery_tracking:
+                self._update_battery(parsed)
         elif cmd == "QPIGS2":
             self.data["GS2"] = _parse_fields(raw, QPIGS2_FIELDS)
         elif cmd == "QPIRI":

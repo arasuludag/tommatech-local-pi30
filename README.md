@@ -33,8 +33,9 @@ falls back to its configured cloud server by itself — automatic failover.
 - Writable: bulk/float/cutoff/recharge/re-discharge voltage (`number.*`),
   output & charger source priority, max AC charging current (`select.*`).
   Commands ACK/NAK-checked.
-- Derived battery state (see **Battery tracking** below): counted SOC,
-  charge stage, absorption-complete flag, voltage-pinned flag.
+- Derived battery state (see **Battery tracking** below; on by default, for
+  lead-acid banks without a BMS): counted SOC, charge stage,
+  absorption-complete flag, voltage-pinned flag.
 
 ## Battery tracking
 
@@ -46,6 +47,13 @@ then re-zeroing that integral at the one moment the true state is known for
 free: the end of absorption, when the bank is full by definition. That bounds
 drift to one solar cycle only on days that reach it. See **Drift between
 re-zeros** for the days that don't.
+
+All of this is built for a lead-acid bank with no BMS, and it is on by
+default. If a BMS reports the bank's charge to the inverter (typical for
+lithium), turn **Battery tracking** off under **Configure**: the inverter's own
+`Battery SOC` is then the better figure, and the absorption logic below does
+not apply. That removes the derived entities in the table below. Turning it
+back on restores them, with the counter where it stopped.
 
 ### Which ammeter is believed
 
@@ -133,7 +141,9 @@ at-plateau-at-tail seconds.
 
 Tunables live in the integration's **Configure** dialog (bank capacity, charge
 efficiency, tail-current fraction, plateau tolerance, hold times) and apply
-live without dropping the collector session. Defaults describe the reference
+live without dropping the collector session. The **Battery tracking** switch
+there is the exception: it reloads the integration, which reconnects the
+collector. Defaults describe the reference
 bank (48 V, 400 Ah lead-acid gel), so set at least the capacity to match yours.
 
 ### Drift between re-zeros
@@ -172,7 +182,9 @@ different PI30 unit:
 - Enter your collector dongle's IP when adding the integration (your router's
   DHCP list will have it). The dongle must be able to reach Home Assistant on
   TCP 8899, and Home Assistant must reach the dongle on UDP 58899.
-- Set the bank capacity under **Configure** and review the other tunables.
+- If your bank has a BMS that reports to the inverter, turn **Battery
+  tracking** off under **Configure**; the next two items then don't apply.
+- Otherwise set the bank capacity under **Configure** and review the other tunables.
   Trim `inverter_efficiency` and `inverter_idle_w` against
   `last_calibration_error_ah` at each re-zero.
 - Check your charge reading the same way before relying on it: average PV

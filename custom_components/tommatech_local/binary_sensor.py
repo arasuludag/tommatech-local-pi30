@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .const import BATTERY_TRACKING_ENTITIES, DOMAIN
 from .coordinator import warnings_excluding_informational
 from .entity import InverterEntity
 
@@ -20,7 +20,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
                             add_entities: AddEntitiesCallback) -> None:
     coordinator = hass.data[DOMAIN][entry.entry_id]
     eid = entry.entry_id
-    add_entities([
+    entities: list[BinarySensorEntity] = [
         InverterOnline(coordinator, eid),
         InverterFault(coordinator, eid),
         StatusBit(coordinator, eid, "load_on", "Load On", icon="mdi:power-plug"),
@@ -33,7 +33,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
                     "Absorption Complete Today", icon="mdi:battery-check"),
         BatteryFlag(coordinator, eid, "voltage_pinned", "Battery Voltage Pinned",
                     icon="mdi:arrow-collapse-up"),
-    ])
+    ]
+    if not coordinator.battery_tracking:
+        untracked = {f"{eid}_{k}" for k in BATTERY_TRACKING_ENTITIES["binary_sensor"]}
+        entities = [e for e in entities if e.unique_id not in untracked]
+    add_entities(entities)
 
 
 class InverterOnline(InverterEntity, BinarySensorEntity):
