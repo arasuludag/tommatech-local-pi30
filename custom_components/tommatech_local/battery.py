@@ -140,6 +140,40 @@ PLATEAU_BREAK_TOLERANCE_S = 180.0
 # in _overshoot_ah until the next re-zero turns it into a measured error.
 UNCALIBRATED_CEILING = 0.99
 
+# Share of rated (25 C) capacity a lead-acid bank can deliver at a given bank
+# temperature, as (deg C, fraction) in ascending order. Taken from a typical
+# gel datasheet; AGM and flooded curves are close to it. Cold slows the
+# electrolyte, so the bank reaches its cut-off voltage with charge still
+# inside. That charge is not lost, and warming the bank gives it back.
+CAPACITY_TEMPERATURE_CURVE = (
+    (-20.0, 0.50),
+    (-10.0, 0.70),
+    (0.0, 0.83),
+    (5.0, 0.85),
+    (10.0, 0.90),
+    (20.0, 0.98),
+    (25.0, 1.00),
+)
+
+
+def capacity_factor(temperature_c: float) -> float:
+    """Share of rated capacity reachable at this bank temperature.
+
+    Linear between the points of CAPACITY_TEMPERATURE_CURVE, held at the
+    coldest point below it and at 1.0 above 25 C. Datasheets credit a few
+    percent more when warm, but taking that would let the usable figure read
+    above the counted one, which is the wrong way to be wrong.
+    """
+    curve = CAPACITY_TEMPERATURE_CURVE
+    if temperature_c <= curve[0][0]:
+        return curve[0][1]
+    for (t0, f0), (t1, f1) in zip(curve, curve[1:]):
+        if temperature_c == t1:
+            return f1
+        if temperature_c < t1:
+            return f0 + (f1 - f0) * (temperature_c - t0) / (t1 - t0)
+    return curve[-1][1]
+
 
 def _parse_date(value: Any) -> date | None:
     """A stored ISO date, or None when absent or unreadable."""
@@ -643,6 +677,29 @@ class BatteryTracker:
     @property
     def amp_hours(self) -> float | None:
         return None if self._ah is None else round(self._ah, 1)
+
+    def usable_amp_hours(self, temperature_c: float | None) -> float | None:
+        """Charge the bank can actually deliver at this bank temperature.
+
+        Cold does not remove charge, it puts the bottom of it out of reach. So
+        the shortfall comes off what is stored, and a full bank still reads
+        full. The counted figure is left alone: it measures what is stored.
+        """
+        usable = self._usable(temperature_c)
+        return None if usable is None else round(usable[0], 1)
+
+    def usable_soc_percent(self, temperature_c: float | None) -> float | None:
+        """usable_amp_hours as a share of the capacity reachable at this temperature."""
+        usable = self._usable(temperature_c)
+        return None if usable is None else round(usable[0] / usable[1] * 100, 1)
+
+    def _usable(self, temperature_c: float | None) -> tuple[float, float] | None:
+        """(usable Ah, reachable capacity Ah), or None when either input is missing."""
+        if self._ah is None or temperature_c is None:
+            return None
+        capacity = self.config.capacity_ah
+        reachable = capacity * capacity_factor(temperature_c)
+        return max(0.0, self._ah - (capacity - reachable)), reachable
 
     @property
     def net_power_w(self) -> float | None:

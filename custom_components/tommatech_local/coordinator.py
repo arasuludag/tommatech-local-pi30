@@ -11,21 +11,27 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
+from homeassistant.const import (
+    ATTR_UNIT_OF_MEASUREMENT, STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfTemperature,
+)
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .battery import BatteryConfig, BatteryTracker
 from .const import (
-    CONF_ABSORPTION_HOLD_MIN, CONF_BANK_CAPACITY_AH, CONF_BATTERY_TRACKING,
-    CONF_CHARGE_EFFICIENCY, CONF_INVERTER_EFFICIENCY, CONF_INVERTER_IDLE_W,
-    CONF_PINNED_HOLD_MIN, CONF_PLATEAU_TOLERANCE_V, CONF_TAIL_CURRENT_FRACTION,
+    CONF_ABSORPTION_HOLD_MIN, CONF_BANK_CAPACITY_AH, CONF_BATTERY_TEMPERATURE_ENTITY,
+    CONF_BATTERY_TRACKING, CONF_CHARGE_EFFICIENCY, CONF_INVERTER_EFFICIENCY,
+    CONF_INVERTER_IDLE_W, CONF_PINNED_HOLD_MIN, CONF_PLATEAU_TOLERANCE_V, CONF_TAIL_CURRENT_FRACTION,
     DEFAULT_ABSORPTION_HOLD_MIN, DEFAULT_BANK_CAPACITY_AH,
     DEFAULT_BATTERY_TRACKING, DEFAULT_CHARGE_EFFICIENCY, DEFAULT_INVERTER_EFFICIENCY,
     DEFAULT_INVERTER_IDLE_W, DEFAULT_PINNED_HOLD_MIN,
@@ -88,6 +94,17 @@ def battery_tracking_enabled(options: Mapping[str, Any]) -> bool:
     return bool(options.get(CONF_BATTERY_TRACKING, DEFAULT_BATTERY_TRACKING))
 
 
+def battery_temperature_entity(options: Mapping[str, Any]) -> str | None:
+    """The bank temperature sensor, or None when the option is left blank."""
+    return options.get(CONF_BATTERY_TEMPERATURE_ENTITY) or None
+
+
+def usable_soc_enabled(options: Mapping[str, Any]) -> bool:
+    """Whether the usable SOC sensor exists: it derates the counter, so it
+    needs tracking on as well as a temperature sensor."""
+    return battery_tracking_enabled(options) and battery_temperature_entity(options) is not None
+
+
 def _parse_int_list(raw: str) -> list[int]:
     """Parse a PI30 capability list ('002 010 020 ...') into ints."""
     out: list[int] = []
@@ -125,6 +142,10 @@ class InverterCoordinator:
         # While off, the tracker is never fed and its stored state is left
         # exactly as it was.
         self.battery_tracking = battery_tracking_enabled(options)
+        # Fixed for the same reason. Which sensor it reads is not: switching
+        # from one temperature sensor to another applies live.
+        self.usable_soc_enabled = usable_soc_enabled(options)
+        self._temperature_entity = battery_temperature_entity(options)
         self.battery = BatteryTracker(battery_config_from_options(options))
         self._battery_store: Store = Store(
             hass, BATTERY_STORAGE_VERSION, f"{DOMAIN}.{entry_id}.battery"
@@ -178,7 +199,29 @@ class InverterCoordinator:
         the TCP session and the dongle takes an announce round to re-dial.
         """
         self.battery.configure(battery_config_from_options(options))
+        self._temperature_entity = battery_temperature_entity(options)
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+
+    def battery_temperature_c(self) -> float | None:
+        """The configured bank temperature in deg C; None if unset or unreadable."""
+        if not self._temperature_entity:
+            return None
+        state = self.hass.states.get(self._temperature_entity)
+        if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+            return None
+        try:
+            value = float(state.state)
+        except ValueError:
+            return None
+        if not math.isfinite(value):
+            return None
+        unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        if unit and unit != UnitOfTemperature.CELSIUS:
+            try:
+                value = TemperatureConverter.convert(value, unit, UnitOfTemperature.CELSIUS)
+            except HomeAssistantError:
+                return None
+        return value
 
     def _next_tid(self) -> int:
         self._tid = (self._tid + 1) & 0xFFFF

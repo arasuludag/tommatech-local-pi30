@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import voluptuous as vol
 
+from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import (
     ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow,
 )
 from homeassistant.core import callback
+from homeassistant.helpers import selector
 
 from .const import (
-    CONF_ABSORPTION_HOLD_MIN, CONF_BANK_CAPACITY_AH, CONF_BATTERY_TRACKING,
+    CONF_ABSORPTION_HOLD_MIN, CONF_BANK_CAPACITY_AH,
+    CONF_BATTERY_TEMPERATURE_ENTITY, CONF_BATTERY_TRACKING,
     CONF_CHARGE_EFFICIENCY, CONF_DEVADDR, CONF_HOST, CONF_INVERTER_EFFICIENCY,
     CONF_INVERTER_IDLE_W, CONF_PINNED_HOLD_MIN, CONF_PLATEAU_TOLERANCE_V,
     CONF_TAIL_CURRENT_FRACTION, DEFAULT_ABSORPTION_HOLD_MIN,
@@ -70,6 +73,18 @@ class TommatechLocalOptionsFlow(OptionsFlow):
                     CONF_BANK_CAPACITY_AH,
                     default=options.get(CONF_BANK_CAPACITY_AH, DEFAULT_BANK_CAPACITY_AH),
                 ): vol.All(vol.Coerce(float), vol.Range(min=10, max=5000)),
+                # A suggested value rather than a default, so the field can be
+                # cleared again: a default would refill it on every save.
+                vol.Optional(
+                    CONF_BATTERY_TEMPERATURE_ENTITY,
+                    description={
+                        "suggested_value": options.get(CONF_BATTERY_TEMPERATURE_ENTITY)
+                    },
+                ): selector.EntitySelector(
+                    selector.EntitySelectorConfig(
+                        domain="sensor", device_class=SensorDeviceClass.TEMPERATURE
+                    )
+                ),
                 vol.Optional(
                     CONF_CHARGE_EFFICIENCY,
                     default=options.get(CONF_CHARGE_EFFICIENCY, DEFAULT_CHARGE_EFFICIENCY),

@@ -156,6 +156,7 @@ CONF_PLATEAU_TOLERANCE_V = "plateau_tolerance_v"
 CONF_ABSORPTION_HOLD_MIN = "absorption_hold_min"
 CONF_PINNED_HOLD_MIN = "pinned_hold_min"
 CONF_BATTERY_TRACKING = "battery_tracking"
+CONF_BATTERY_TEMPERATURE_ENTITY = "battery_temperature_entity"
 
 DEFAULT_BANK_CAPACITY_AH = 400.0
 DEFAULT_CHARGE_EFFICIENCY = 0.90
@@ -178,6 +179,11 @@ BATTERY_TRACKING_ENTITIES = {
     ),
     "binary_sensor": ("absorption_complete_today", "voltage_pinned"),
 }
+
+# Exists only while battery tracking is on AND a bank temperature sensor is
+# configured: it is the counted charge derated for the bank's temperature, so
+# without a temperature there is nothing to report.
+USABLE_SOC_ENTITIES = {"sensor": ("battery_soc_usable",)}
 
 MODE_MAP = {
     "P": "Power on", "S": "Standby", "L": "Line", "B": "Battery",

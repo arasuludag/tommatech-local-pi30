@@ -35,7 +35,8 @@ falls back to its configured cloud server by itself — automatic failover.
   Commands ACK/NAK-checked.
 - Derived battery state (see **Battery tracking** below; on by default, for
   lead-acid banks without a BMS): counted SOC, charge stage,
-  absorption-complete flag, voltage-pinned flag.
+  absorption-complete flag, voltage-pinned flag, and, if you point it at a bank
+  temperature sensor, a temperature-derated usable SOC.
 
 ## Battery tracking
 
@@ -107,6 +108,7 @@ the inverter claims. Compare it against `battery_net_power` to see the gap.
 | Entity | What it means |
 | --- | --- |
 | `sensor.*_battery_soc_counted` | Coulomb-counted SOC. Reads 100 % only after a re-zero today (see **Drift between re-zeros**). The `calibrated` attribute is `false` until the first absorption re-zero — before that it is an integral started from the inverter's guess — and never resets afterwards. `last_calibrated` is the date of the most recent re-zero, `overshoot_ah` the charge refused at the 99 % ceiling since then, and `last_calibration_error_ah` how far the counter had drifted when last re-zeroed (positive = it had been reading high). |
+| `sensor.*_battery_soc_usable` | Only with a bank temperature sensor configured (see **Cold banks**). The counted charge minus what the bank's temperature puts out of reach, as a share of the capacity it can deliver at that temperature. Attributes: `usable_amp_hours`, `reachable_capacity_ah`, `capacity_factor`, `battery_temperature` (°C). Unknown while the temperature sensor is. |
 | `sensor.*_battery_net_power` | Signed battery power actually being integrated (+ in, - out), with discharge reconstructed as above. |
 | `sensor.*_battery_charge_stage` | Bulk / Absorption / Float / Discharging / Idle, classified from voltage against the live setpoints plus current direction. |
 | `binary_sensor.*_absorption_complete_today` | The bank has had its absorption today, by either path below. Latches until local midnight. |
@@ -142,8 +144,10 @@ at-plateau-at-tail seconds.
 Tunables live in the integration's **Configure** dialog (bank capacity, charge
 efficiency, tail-current fraction, plateau tolerance, hold times) and apply
 live without dropping the collector session. The **Battery tracking** switch
-there is the exception: it reloads the integration, which reconnects the
-collector. Defaults describe the reference
+there is the exception, and so is setting or clearing the bank temperature
+sensor: both add or remove entities, so they reload the integration, which
+reconnects the collector. Switching from one temperature sensor to another
+applies live. Defaults describe the reference
 bank (48 V, 400 Ah lead-acid gel), so set at least the capacity to match yours.
 
 ### Drift between re-zeros
@@ -174,6 +178,32 @@ an estimate that is probably high.
 State survives restarts via HA's storage helper; the first sample after a
 restart is deliberately not integrated, so downtime can't invent charge.
 
+### Cold banks (optional)
+
+A lead-acid bank delivers less of its rated capacity when cold: a typical gel
+datasheet gives 98 % at 20 °C, 90 % at 10 °C, 83 % at 0 °C and 50 % at -20 °C.
+The charge is not lost. Cold slows the electrolyte, so the bank reaches its
+cut-off voltage with charge still inside, and warming it gives that charge
+back.
+
+The counter measures what is stored, so it ignores temperature, and anything
+gating on it keeps working the same way. If you have a temperature sensor on or
+next to the bank, pick it under **Configure** to add
+`sensor.*_battery_soc_usable`. It answers a different question: how much of the
+stored charge the bank can deliver right now. The unreachable part comes off
+the bottom, so a full bank still reads 100 %:
+
+    reachable = capacity * capacity_factor(temperature)
+    usable_ah = max(0, counted_ah - (capacity - reachable))
+    usable %  = usable_ah / reachable
+
+At 5 °C a 400 Ah bank can deliver 340 Ah, so 40 % counted (160 Ah) is 100 Ah
+usable, or 29 %. Above 25 °C the factor stays at 1.0; datasheets credit a few
+percent more when warm, but taking it would let the usable figure read above
+the counted one. The curve is `CAPACITY_TEMPERATURE_CURVE` in `battery.py`;
+AGM and flooded datasheets are close to it. Leave the field blank and nothing
+changes.
+
 ## Adapting to your system
 
 Nothing about a particular site is hard-coded beyond the defaults above. On a
@@ -185,6 +215,8 @@ different PI30 unit:
 - If your bank has a BMS that reports to the inverter, turn **Battery
   tracking** off under **Configure**; the next two items then don't apply.
 - Otherwise set the bank capacity under **Configure** and review the other tunables.
+  If a temperature sensor sits on or next to the bank, pick it there too (see
+  **Cold banks**).
   Trim `inverter_efficiency` and `inverter_idle_w` against
   `last_calibration_error_ah` at each re-zero.
 - Check your charge reading the same way before relying on it: average PV

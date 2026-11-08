@@ -16,8 +16,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .battery import capacity_factor
 from .const import (
     BATTERY_TRACKING_ENTITIES, BATTERY_TYPE_MAP, DOMAIN, INPUT_RANGE_MAP, MODE_MAP,
+    USABLE_SOC_ENTITIES,
 )
 from .entity import InverterEntity
 
@@ -129,6 +131,10 @@ SENSORS: tuple[InvSensor, ...] = (
     InvSensor(key="battery_soc_counted", name="Battery SOC (Counted)", bucket="_battery",
               source_key="soc_percent", native_unit_of_measurement=PERCENTAGE,
               device_class=SensorDeviceClass.BATTERY, state_class=MEAS),
+    # Value comes from BatteryUsableSocSensor; bucket/source_key are unused.
+    InvSensor(key="battery_soc_usable", name="Battery SOC (Usable)", bucket="_battery",
+              native_unit_of_measurement=PERCENTAGE,
+              device_class=SensorDeviceClass.BATTERY, state_class=MEAS),
     InvSensor(key="battery_net_power", name="Battery Net Power", bucket="_battery",
               source_key="net_power_w", native_unit_of_measurement=W,
               device_class=SensorDeviceClass.POWER, state_class=MEAS,
@@ -190,9 +196,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
                            lambda d: d.get("pn"), icon="mdi:wifi", category=DIAG,
                            enabled_default=False),
     ]
+    hidden: set[str] = set()
     if not coordinator.battery_tracking:
-        untracked = {f"{entry.entry_id}_{k}" for k in BATTERY_TRACKING_ENTITIES["sensor"]}
-        entities = [e for e in entities if e.unique_id not in untracked]
+        hidden.update(BATTERY_TRACKING_ENTITIES["sensor"])
+    if not coordinator.usable_soc_enabled:
+        hidden.update(USABLE_SOC_ENTITIES["sensor"])
+    if hidden:
+        hidden_ids = {f"{entry.entry_id}_{k}" for k in hidden}
+        entities = [e for e in entities if e.unique_id not in hidden_ids]
     add_entities(entities)
 
 
@@ -265,6 +276,35 @@ class BatterySocSensor(InverterSensor):
         }
 
 
+class BatteryUsableSocSensor(InverterSensor):
+    """Counted charge minus what the bank's temperature puts out of reach.
+
+    Created only when a bank temperature sensor is configured. The counted SOC
+    keeps measuring what is stored; this one answers how much of it the bank
+    can deliver right now. Unknown while the temperature sensor is.
+    """
+
+    @property
+    def native_value(self):
+        return self.coordinator.battery.usable_soc_percent(
+            self.coordinator.battery_temperature_c()
+        )
+
+    @property
+    def extra_state_attributes(self):
+        battery = self.coordinator.battery
+        temperature = self.coordinator.battery_temperature_c()
+        factor = None if temperature is None else capacity_factor(temperature)
+        return {
+            "usable_amp_hours": battery.usable_amp_hours(temperature),
+            "reachable_capacity_ah": (
+                None if factor is None else round(battery.config.capacity_ah * factor, 1)
+            ),
+            "capacity_factor": None if factor is None else round(factor, 3),
+            "battery_temperature": None if temperature is None else round(temperature, 1),
+        }
+
+
 class InverterTextSensor(InverterEntity, SensorEntity):
     def __init__(self, coordinator, entry_id, key, name, value_fn,
                  icon=None, category=None, enabled_default=True) -> None:
@@ -285,4 +325,5 @@ class InverterTextSensor(InverterEntity, SensorEntity):
 # InverterSensor. Keyed by InvSensor.key.
 SPECIAL_CLASSES: dict[str, type[InverterSensor]] = {
     "battery_soc_counted": BatterySocSensor,
+    "battery_soc_usable": BatteryUsableSocSensor,
 }

@@ -673,6 +673,71 @@ def test_tail_current_scales_with_capacity():
     assert BatteryConfig(capacity_ah=200.0).tail_current_a == 4.0
 
 
+# -- temperature-derated usable charge ---------------------------------
+
+def test_capacity_factor_hits_the_table_points():
+    assert battery.capacity_factor(25.0) == 1.0
+    assert battery.capacity_factor(10.0) == 0.90
+    assert battery.capacity_factor(0.0) == 0.83
+    assert battery.capacity_factor(-20.0) == 0.50
+
+
+def test_capacity_factor_interpolates_between_points():
+    assert abs(battery.capacity_factor(15.0) - 0.94) < 1e-9
+
+
+def test_capacity_factor_never_credits_more_than_rated_when_warm():
+    assert battery.capacity_factor(40.0) == 1.0
+
+
+def test_capacity_factor_holds_its_coldest_value_below_the_table():
+    assert battery.capacity_factor(-35.0) == 0.50
+
+
+def test_usable_soc_matches_counted_at_rated_temperature():
+    tracker = make_tracker()  # seeded at 50 %
+    assert tracker.usable_soc_percent(25.0) == 50.0
+    assert tracker.usable_amp_hours(25.0) == 200.0
+
+
+def test_cold_takes_the_unreachable_charge_off_the_bottom():
+    tracker = make_tracker()
+    tracker.seed_percent(40.0)  # 160 Ah stored
+    # 5 C -> 85 % of 400 Ah reachable, so the bottom 60 Ah is out of reach.
+    assert tracker.usable_amp_hours(5.0) == 100.0
+    assert tracker.usable_soc_percent(5.0) == round(100 / 340 * 100, 1)
+
+
+def test_full_bank_still_reads_full_when_cold():
+    tracker = make_tracker()
+    tracker.seed_percent(100.0)
+    assert tracker.usable_soc_percent(0.0) == 100.0
+
+
+def test_usable_soc_floors_at_zero():
+    tracker = make_tracker()
+    tracker.seed_percent(10.0)  # 40 Ah, but -10 C puts the bottom 120 Ah out of reach
+    assert tracker.usable_amp_hours(-10.0) == 0.0
+    assert tracker.usable_soc_percent(-10.0) == 0.0
+
+
+def test_usable_soc_is_unknown_without_a_temperature():
+    tracker = make_tracker()
+    assert tracker.usable_soc_percent(None) is None
+    assert tracker.usable_amp_hours(None) is None
+
+
+def test_usable_soc_is_unknown_before_the_counter_has_a_value():
+    tracker = BatteryTracker(BatteryConfig())
+    assert tracker.usable_soc_percent(20.0) is None
+
+
+def test_usable_soc_leaves_the_counted_soc_alone():
+    tracker = make_tracker()
+    tracker.usable_soc_percent(0.0)
+    assert tracker.soc_percent == 50.0
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):
