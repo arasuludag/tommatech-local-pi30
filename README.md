@@ -19,6 +19,13 @@ mode). This integration:
 The redirect is transient: if HA stops announcing (host down), the dongle
 falls back to its configured cloud server by itself — automatic failover.
 
+The dongle sometimes stops answering while keeping its TCP session open, for
+anything from 40 s to 9 minutes on the reference unit, before it drops the
+session itself. Entities would sit on frozen values all that time, so a session
+with no reply for 30 s (`STALL_TIMEOUT` in `coordinator.py`) is closed from
+this side and the dongle re-dials on the next announce, typically within
+10-25 s. Entities hold their last values across a reconnect for up to 90 s.
+
 ## Entities
 
 - Live status every 5 s: battery V/A/SOC, charge/discharge power (derived),

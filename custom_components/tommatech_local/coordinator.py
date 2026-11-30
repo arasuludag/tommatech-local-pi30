@@ -60,6 +60,14 @@ BATTERY_SAVE_DELAY = 60
 # instead of flipping every entity to unavailable. A genuine outage still
 # surfaces as unavailable once this window passes.
 AVAILABILITY_GRACE = 90  # seconds
+# A collector that stops answering can keep its TCP session open for minutes
+# before it drops it itself: 40 s to 9 minutes, about 11 times a day, on the
+# reference unit. Until then the session looks healthy, so every entity holds
+# a frozen value and the grace above never starts. A session with no reply
+# for this long is closed here instead; the dongle re-dials on the next
+# announce, which took 10-25 s on the reference unit.
+STALL_TIMEOUT = 30.0  # seconds without a forwarded reply
+STALL_CHECK_EVERY = 5.0
 
 
 def battery_config_from_options(options: Mapping[str, Any]) -> BatteryConfig:
@@ -166,6 +174,7 @@ class InverterCoordinator:
         self._last_poll: dict[str, float] = {}
         self._startup_done = False
         self._disconnected_at: float | None = None
+        self._last_reply = 0.0
 
     def entities_available(self) -> bool:
         """True while the link is up, or briefly after a drop so entities
@@ -277,10 +286,12 @@ class InverterCoordinator:
         self.data["connected"] = True
         self._disconnected_at = None
         self._startup_done = False
+        self._last_reply = time.monotonic()
         writer.write(build_heartbeat(self._next_tid(), HEARTBEAT_EVERY))
         await writer.drain()
         poll_task = self.hass.loop.create_task(self._poll_loop())
         hb_task = self.hass.loop.create_task(self._heartbeat_loop(writer))
+        stall_task = self.hass.loop.create_task(self._stall_watchdog(writer))
         try:
             await self._read_loop(reader)
         except (asyncio.IncompleteReadError, ConnectionResetError, OSError):
@@ -288,6 +299,7 @@ class InverterCoordinator:
         finally:
             poll_task.cancel()
             hb_task.cancel()
+            stall_task.cancel()
             self.data["connected"] = False
             self._disconnected_at = time.monotonic()
             if self._writer is writer:
@@ -308,6 +320,26 @@ class InverterCoordinator:
         except (asyncio.CancelledError, ConnectionResetError, OSError):
             pass
 
+    async def _stall_watchdog(self, writer) -> None:
+        """Close a session the collector has stopped answering on.
+
+        Closing it ends _read_loop, which tears the session down exactly as a
+        drop from the dongle's side would, so the announcer takes over.
+        """
+        try:
+            while True:
+                await asyncio.sleep(STALL_CHECK_EVERY)
+                silent = time.monotonic() - self._last_reply
+                if silent >= STALL_TIMEOUT:
+                    _LOGGER.info(
+                        "Collector silent for %.0f s; closing the session so it re-dials",
+                        silent,
+                    )
+                    writer.close()
+                    return
+        except asyncio.CancelledError:
+            pass
+
     async def _read_loop(self, reader) -> None:
         while True:
             head = await reader.readexactly(HEADER)
@@ -321,6 +353,8 @@ class InverterCoordinator:
                 if pn:
                     self.data["pn"] = pn
             elif fcode == 4:  # forwarded inverter response
+                # Any reply proves the link, even one too late for its query.
+                self._last_reply = time.monotonic()
                 fut = self._pending.pop(tid, None)
                 if fut and not fut.done():
                     fut.set_result(payload)
