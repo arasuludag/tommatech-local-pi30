@@ -149,6 +149,7 @@ QPIWS_SUPPRESSED = {17}  # "EEPROM fault" — chronic false positive on the refe
 # in the options flow. See battery.py for what each one gates.
 CONF_BANK_CAPACITY_AH = "bank_capacity_ah"
 CONF_CHARGE_EFFICIENCY = "charge_efficiency"
+CONF_ABSORPTION_CHARGE_EFFICIENCY = "absorption_charge_efficiency"
 CONF_INVERTER_EFFICIENCY = "inverter_efficiency"
 CONF_INVERTER_IDLE_W = "inverter_idle_w"
 CONF_TAIL_CURRENT_FRACTION = "tail_current_fraction"
@@ -160,6 +161,7 @@ CONF_BATTERY_TEMPERATURE_ENTITY = "battery_temperature_entity"
 
 DEFAULT_BANK_CAPACITY_AH = 400.0
 DEFAULT_CHARGE_EFFICIENCY = 0.90
+DEFAULT_ABSORPTION_CHARGE_EFFICIENCY = 0.75   # on the absorption/float plateau
 DEFAULT_INVERTER_EFFICIENCY = 0.92
 DEFAULT_INVERTER_IDLE_W = 30.0
 DEFAULT_TAIL_CURRENT_FRACTION = 0.02   # C/50 -> 8 A on a 400 Ah bank

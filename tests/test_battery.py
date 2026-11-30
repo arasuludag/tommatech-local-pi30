@@ -114,6 +114,95 @@ def test_tail_test_reads_the_raw_charge_current():
     assert tracker.absorption_complete_today is False
 
 
+def test_plateau_charge_uses_the_absorption_efficiency():
+    """At the setpoint a growing share of the current goes into gassing and
+    recombination rather than storage. Booked at the bulk efficiency, it ran
+    the reference counter about 4 Ah high per sunny day.
+
+    20 A for an hour: the first 30 s are still the uncommitted stage, at 0.9,
+    the rest is committed Absorption, at 0.75.
+    """
+    tracker = make_tracker(absorption_charge_efficiency=0.75)
+    feed(tracker, seconds=3600, voltage=BULK, charge=20.0)
+    assert tracker.stage == STAGE_ABSORPTION
+    expected = 200.0 + 20.0 * (0.9 * 30 + 0.75 * 3570) / 3600
+    assert abs(tracker.amp_hours - expected) < 0.06, tracker.amp_hours
+
+
+def test_bulk_charge_keeps_the_charge_efficiency():
+    tracker = make_tracker(absorption_charge_efficiency=0.75)
+    feed(tracker, seconds=3600, voltage=52.0, charge=40.0)
+    assert tracker.stage == STAGE_BULK
+    assert tracker.amp_hours == 236.0
+
+
+def test_float_charge_uses_the_absorption_efficiency():
+    tracker = make_tracker(absorption_charge_efficiency=0.75)
+    end = feed(tracker, seconds=600, voltage=BULK, charge=20.0)
+    feed(tracker, seconds=120, voltage=FLOAT, charge=5.0, start=end + 5)
+    assert tracker.stage == STAGE_FLOAT
+    assert tracker.net_power_w == round(5.0 * 0.75 * FLOAT, 1)
+
+
+def test_absorption_efficiency_defaults_to_the_fitted_value():
+    assert BatteryConfig().absorption_charge_efficiency == 0.75
+
+
+def test_short_gap_is_bridged_with_the_mean_of_both_sides():
+    """The collector goes silent for up to ~9 minutes before it drops the
+    connection. Dropping those intervals is not neutral: it books zero
+    current for them, and on the reference system that lost ~2.5 Ah a day,
+    mostly charge. The mean of the samples either side is the least-biased
+    guess for a gap that short.
+
+    40 A and 32 A at 0.9 are 36 and 28.8 A net; their mean, 32.4 A, over
+    5 minutes is 2.7 Ah.
+    """
+    tracker = make_tracker()
+    tracker.update(voltage=52.0, charge_current=40.0, discharge_current=0.0,
+                   bulk_setpoint=BULK, float_setpoint=FLOAT,
+                   now_monotonic=0.0, now_local_date=DAY)
+    tracker.update(voltage=52.0, charge_current=32.0, discharge_current=0.0,
+                   bulk_setpoint=BULK, float_setpoint=FLOAT,
+                   now_monotonic=300.0, now_local_date=DAY)
+    assert tracker.amp_hours == 202.7
+
+
+def test_short_gap_bridges_a_drain_too():
+    tracker = make_tracker()
+    tracker.update(voltage=49.0, charge_current=0.0, discharge_current=10.0,
+                   bulk_setpoint=BULK, float_setpoint=FLOAT,
+                   now_monotonic=0.0, now_local_date=DAY)
+    tracker.update(voltage=49.0, charge_current=0.0, discharge_current=20.0,
+                   bulk_setpoint=BULK, float_setpoint=FLOAT,
+                   now_monotonic=600.0, now_local_date=DAY)
+    assert tracker.amp_hours == 197.5
+
+
+def test_bridged_gap_is_not_absorption_time():
+    """A bridge estimates charge. It is not evidence the bank sat at the
+    setpoint, so it earns no absorption minutes."""
+    tracker = make_tracker()
+    end = feed(tracker, seconds=60, voltage=BULK, charge=20.0)
+    feed(tracker, seconds=60, voltage=BULK, charge=20.0, start=end + 600)
+    assert tracker.absorption_minutes_today < 2.0, tracker.absorption_minutes_today
+
+
+def test_bridge_needs_a_valid_sample_before_the_gap():
+    """A sample with readings missing leaves no current to bridge from."""
+    tracker = make_tracker()
+    tracker.update(voltage=52.0, charge_current=40.0, discharge_current=0.0,
+                   bulk_setpoint=BULK, float_setpoint=FLOAT,
+                   now_monotonic=0.0, now_local_date=DAY)
+    tracker.update(voltage=None, charge_current=None, discharge_current=None,
+                   bulk_setpoint=BULK, float_setpoint=FLOAT,
+                   now_monotonic=5.0, now_local_date=DAY)
+    tracker.update(voltage=52.0, charge_current=40.0, discharge_current=0.0,
+                   bulk_setpoint=BULK, float_setpoint=FLOAT,
+                   now_monotonic=305.0, now_local_date=DAY)
+    assert tracker.amp_hours == 200.0
+
+
 def test_long_gap_is_not_integrated():
     """A collector drop or HA restart must not invent charge."""
     tracker = make_tracker()
@@ -153,17 +242,18 @@ def test_rezero_reports_how_far_the_counter_had_drifted():
     end = feed(tracker, seconds=21600, voltage=52.0, charge=40.0)
     assert tracker.soc_percent == 99.0
     assert abs(tracker.overshoot_ah - 20.0) < 0.05
-    # An hour at the setpoint still taking 30 A (27 Ah booked), then the tail.
+    # An hour at the setpoint still taking 30 A (22.5 Ah booked at the plateau
+    # efficiency), then the tail.
     end = feed(tracker, seconds=3600, voltage=BULK, charge=30.0, start=end + 5)
     end = feed(tracker, seconds=1000, voltage=BULK, charge=6.0, start=end + 5)
     assert tracker.calibrated is True
     assert tracker.soc_percent == 100.0
     assert tracker.last_calibrated == DAY
     assert tracker.overshoot_ah == 0.0, "spent on the measurement"
-    # Booked in total: 200 + 216 + 27 + ~1.4 during the 15 min tail hold =
-    # 444.4 Ah, against a bank that turned out to hold 400.
+    # Booked in total: 200 + 216 + 22.5 + ~1.1 during the 15 min tail hold =
+    # 439.7 Ah, against a bank that turned out to hold 400.
     error = tracker.last_calibration_error_ah
-    assert error is not None and abs(error - 44.4) < 0.3, error
+    assert error is not None and abs(error - 39.7) < 0.3, error
 
 
 def test_rezero_from_below_reports_a_negative_error():

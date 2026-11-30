@@ -41,6 +41,15 @@ for conversion efficiency and the inverter's own idle draw, minus whatever PV
 is contributing. Where the two disagree the larger drain wins, because
 underestimating the drain is the dangerous direction.
 
+How much of the charge is stored
+--------------------------------
+Not a constant share. Below the absorption setpoint nearly all of it is; at
+the setpoint a growing share drives gassing and recombination instead. With
+one efficiency for both, the reference counter ran a few Ah high on every
+sunny day yet balanced over an overcast month. The error tracked time spent
+at the setpoint, not elapsed time or total charge. So the plateau stages get
+their own, lower efficiency.
+
 Drift is bounded only on days that earn a re-zero: the integral is reset to
 100% at the end of absorption, when the bank is full by definition. A run of
 short or overcast days, or a generator run stopped while the bank is still
@@ -94,8 +103,18 @@ IDLE_CURRENT_A = 0.5
 
 # A longer gap than this means samples were lost (collector drop, HA restart).
 # Integrating the last known current across the gap would invent charge that
-# never happened, so the interval is dropped instead of guessed.
+# never happened, so the interval is not integrated as an ordinary sample.
 MAX_SAMPLE_GAP_S = 60.0
+
+# Gaps up to this long are bridged instead of dropped. Dropping is not neutral:
+# it books zero current for the whole gap. On the reference system the
+# collector went silent for 40 s to 9 minutes before each of its ~11 daily
+# reconnects, and dropping those intervals lost ~2.5 Ah a day, mostly charge,
+# because a charging bank moves far more current than an idling one. Over a
+# few minutes the mean of the samples either side of the gap is the
+# least-biased estimate. Longer gaps, and anything across a restart, are
+# still dropped: a cloud or a large load can come and go inside them.
+MAX_BRIDGE_GAP_S = 900.0
 
 # A stage change must persist this long before it is committed. The reference
 # unit does not hold its bulk setpoint tightly — it wanders roughly +/-0.3 V and
@@ -195,14 +214,24 @@ class BatteryConfig:
 
     capacity_ah: float = 400.0
     # Coulombic (not energy) efficiency — we count amp-hours, not watt-hours.
-    # Lead-acid returns roughly 0.90 of the charge put in; the daily re-zero at
-    # absorption absorbs whatever this gets wrong.
+    # Lead-acid returns roughly 0.90 of the charge put in while bulk charging;
+    # the re-zero at absorption absorbs whatever this gets wrong.
     charge_efficiency: float = 0.90
+    # The same, while the bank sits at its absorption or float setpoint. Near
+    # full, a growing share of the current drives gassing and (in gel and AGM)
+    # oxygen recombination instead of storing charge. Booked at the bulk
+    # figure, the reference counter ran about 4 Ah high per sunny day, and
+    # reached its ceiling while the bank was still taking 9-12 A. 0.75 is
+    # fitted on the reference bank, together with gap bridging
+    # (MAX_BRIDGE_GAP_S): it took a three-day run of sunny re-zeros to within
+    # ~1 Ah, and a month of mostly overcast days to within ~10 Ah.
+    absorption_charge_efficiency: float = 0.75
     # DC->AC conversion efficiency and the inverter's own housekeeping draw,
     # used to reconstruct discharge from the load. The idle draw is also taken
     # off the charge reading, which includes it. Both are deliberately
-    # adjustable: they are the only fitted parameters in the counter, and the
-    # honest way to trim them is last_calibration_error_ah at each re-zero.
+    # adjustable: with absorption_charge_efficiency they are the fitted
+    # parameters in the counter, and the honest way to trim them is
+    # last_calibration_error_ah at each re-zero.
     inverter_efficiency: float = 0.92
     inverter_idle_w: float = 30.0
     # Absorption is finished when acceptance falls to this fraction of C.
@@ -247,6 +276,8 @@ class BatteryTracker:
         self._ah: float | None = None
         self._calibrated = False
         self._last_ts: float | None = None
+        # Net current of the last valid sample: one side of a gap bridge.
+        self._last_net_a: float | None = None
         self._stage = STAGE_UNKNOWN
         self._stage_since: float | None = None
         self._pending_stage: str | None = None
@@ -351,22 +382,17 @@ class BatteryTracker:
     ) -> None:
         self._roll_day(now_local_date)
 
-        interval: float | None = None
+        gap: float | None = None
         if self._last_ts is not None:
             gap = now_monotonic - self._last_ts
-            if 0 < gap <= MAX_SAMPLE_GAP_S:
-                interval = gap
         self._last_ts = now_monotonic
 
         if voltage is None or charge_current is None or discharge_current is None:
+            # Leaves nothing to bridge from if the stream then goes quiet.
+            self._last_net_a = None
             return
 
-        net_a = self._net_current(
-            voltage, charge_current, discharge_current, pv_power, ac_output_power,
-            load_on_line,
-        )
-        self._net_power_w = round(net_a * voltage, 1)
-
+        # Stage before current: the charge efficiency depends on it.
         self._commit_stage(
             self._classify(
                 voltage, charge_current, discharge_current, bulk_setpoint, float_setpoint
@@ -374,11 +400,26 @@ class BatteryTracker:
             now_monotonic,
         )
 
-        if interval is not None:
-            self._integrate(net_a, interval)
+        net_a = self._net_current(
+            voltage, charge_current, discharge_current, pv_power, ac_output_power,
+            load_on_line,
+        )
+        self._net_power_w = round(net_a * voltage, 1)
+
+        if gap is not None and 0 < gap <= MAX_SAMPLE_GAP_S:
+            self._integrate(net_a, gap)
             if self._stage == STAGE_ABSORPTION:
-                self._absorption_seconds_today += interval
+                self._absorption_seconds_today += gap
                 self._saw_absorption_today = True
+        elif (
+            gap is not None
+            and MAX_SAMPLE_GAP_S < gap <= MAX_BRIDGE_GAP_S
+            and self._last_net_a is not None
+        ):
+            # Charge only. A bridge is an estimate of current, not evidence of
+            # where the bank sat, so it earns no absorption time.
+            self._integrate((self._last_net_a + net_a) / 2.0, gap)
+        self._last_net_a = net_a
 
         self._check_absorption_complete(charge_current, now_monotonic)
 
@@ -429,7 +470,7 @@ class BatteryTracker:
                 charge_current = max(
                     0.0, charge_current - self.config.inverter_idle_w / voltage
                 )
-            return charge_current * self.config.charge_efficiency
+            return charge_current * self._charge_efficiency()
 
         balance_a = 0.0
         if use_balance:
@@ -443,6 +484,16 @@ class BatteryTracker:
         # to under-read badly; if it ever reads high instead, believing it is
         # still the conservative direction for a reserve decision.
         return -max(discharge_current, balance_a)
+
+    def _charge_efficiency(self) -> float:
+        """The bulk figure below the setpoints, the plateau figure on them.
+
+        Follows the committed stage, so a load-step dip off the plateau does
+        not flip it back and forth.
+        """
+        if self._stage in (STAGE_ABSORPTION, STAGE_FLOAT):
+            return self.config.absorption_charge_efficiency
+        return self.config.charge_efficiency
 
     def _classify(
         self,

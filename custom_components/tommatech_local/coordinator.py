@@ -29,9 +29,11 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .battery import BatteryConfig, BatteryTracker
 from .const import (
+    CONF_ABSORPTION_CHARGE_EFFICIENCY,
     CONF_ABSORPTION_HOLD_MIN, CONF_BANK_CAPACITY_AH, CONF_BATTERY_TEMPERATURE_ENTITY,
     CONF_BATTERY_TRACKING, CONF_CHARGE_EFFICIENCY, CONF_INVERTER_EFFICIENCY,
     CONF_INVERTER_IDLE_W, CONF_PINNED_HOLD_MIN, CONF_PLATEAU_TOLERANCE_V, CONF_TAIL_CURRENT_FRACTION,
+    DEFAULT_ABSORPTION_CHARGE_EFFICIENCY,
     DEFAULT_ABSORPTION_HOLD_MIN, DEFAULT_BANK_CAPACITY_AH,
     DEFAULT_BATTERY_TRACKING, DEFAULT_CHARGE_EFFICIENCY, DEFAULT_INVERTER_EFFICIENCY,
     DEFAULT_INVERTER_IDLE_W, DEFAULT_PINNED_HOLD_MIN,
@@ -66,6 +68,11 @@ def battery_config_from_options(options: Mapping[str, Any]) -> BatteryConfig:
         capacity_ah=float(options.get(CONF_BANK_CAPACITY_AH, DEFAULT_BANK_CAPACITY_AH)),
         charge_efficiency=float(
             options.get(CONF_CHARGE_EFFICIENCY, DEFAULT_CHARGE_EFFICIENCY)
+        ),
+        absorption_charge_efficiency=float(
+            options.get(
+                CONF_ABSORPTION_CHARGE_EFFICIENCY, DEFAULT_ABSORPTION_CHARGE_EFFICIENCY
+            )
         ),
         inverter_efficiency=float(
             options.get(CONF_INVERTER_EFFICIENCY, DEFAULT_INVERTER_EFFICIENCY)

@@ -71,7 +71,16 @@ the counter about 13 Ah high per sunny day (measured by
 `last_calibration_error_ah`). So while PV and load readings are available, the
 counter integrates
 
-    battery_in = (charge_current - inverter_idle_w / battery_voltage) * charge_efficiency
+    battery_in = (charge_current - inverter_idle_w / battery_voltage) * efficiency
+
+`efficiency` is `charge_efficiency` (default 0.90) while the bank charges below
+its setpoints, and `absorption_charge_efficiency` (default 0.75) while the
+stage is Absorption or Float. Near full, a growing share of the current goes
+into gassing and recombination rather than stored charge. With one figure for
+both, the reference counter balanced over an overcast month but ran about
+4 Ah high per sunny day, and reached its ceiling with 9-12 A still going in.
+The error tracked time spent at the setpoint, not elapsed time or total
+charge.
 
 MPPT and conversion losses are not subtracted, because nothing pins them down
 at high power; expect a smaller residual drift, still optimistic. The
@@ -91,9 +100,9 @@ So discharge is reconstructed from the energy balance instead:
     battery_out = ac_output_power / inverter_efficiency + inverter_idle_w - pv_power
 
 Where the reconstruction and the ammeter disagree, the larger drain wins —
-underestimating the drain is the dangerous direction. `inverter_efficiency` and
-`inverter_idle_w` are the only fitted parameters in the counter; trim them
-against `last_calibration_error_ah` at each re-zero.
+underestimating the drain is the dangerous direction. `inverter_efficiency`,
+`inverter_idle_w` and `absorption_charge_efficiency` are the fitted parameters
+in the counter; trim them against `last_calibration_error_ah` at each re-zero.
 
 The one exception is **Line mode** (QMOD `L`): with the grid, a generator or a
 vehicle's V2L outlet on the AC input, the inverter passes that input straight
@@ -142,7 +151,7 @@ back to the hold rather than resetting it, so the hold measures real
 at-plateau-at-tail seconds.
 
 Tunables live in the integration's **Configure** dialog (bank capacity, charge
-efficiency, tail-current fraction, plateau tolerance, hold times) and apply
+efficiencies, tail-current fraction, plateau tolerance, hold times) and apply
 live without dropping the collector session. The **Battery tracking** switch
 there is the exception, and so is setting or clearing the bank temperature
 sensor: both add or remove entities, so they reload the integration, which
@@ -169,14 +178,20 @@ Two things keep that visible:
   re-zero the bank holds exactly its capacity, so the counter's contents plus
   the refused charge, minus capacity, is how far it had drifted. That figure is
   published as `last_calibration_error_ah`. It is the measurement to trim
-  `charge_efficiency`, `inverter_efficiency` and `inverter_idle_w` against,
-  instead of guessing from overnight voltage.
+  the efficiencies and `inverter_idle_w` against, instead of guessing from
+  overnight voltage. An error that grows with sunny days points at
+  `absorption_charge_efficiency`; one that grows with elapsed time whatever
+  the weather points at `inverter_idle_w`.
 
 Until a re-zero has happened recently (`last_calibrated`), treat the counter as
 an estimate that is probably high.
 
 State survives restarts via HA's storage helper; the first sample after a
 restart is deliberately not integrated, so downtime can't invent charge.
+Within a session, a gap of up to 15 minutes is bridged with the mean of the
+samples either side. The reference collector goes quiet for 40 s to 9 minutes
+before each reconnect, and simply dropping that time lost about 2.5 Ah a day,
+mostly charge. Longer gaps are still dropped.
 
 ### Cold banks (optional)
 
@@ -217,8 +232,8 @@ different PI30 unit:
 - Otherwise set the bank capacity under **Configure** and review the other tunables.
   If a temperature sensor sits on or next to the bank, pick it there too (see
   **Cold banks**).
-  Trim `inverter_efficiency` and `inverter_idle_w` against
-  `last_calibration_error_ah` at each re-zero.
+  Trim `absorption_charge_efficiency`, `inverter_efficiency` and
+  `inverter_idle_w` against `last_calibration_error_ah` at each re-zero.
 - Check your charge reading the same way before relying on it: average PV
   minus AC output minus battery charge power over an hour of steady charging.
   A residual near zero means the reading is derived from PV and load, as on the
