@@ -11,12 +11,13 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
-    CONF_ABSORPTION_CHARGE_EFFICIENCY,
+    CONF_ABSORPTION_CHARGE_EFFICIENCY, CONF_LOW_SOC_CHARGE_EFFICIENCY,
     CONF_ABSORPTION_HOLD_MIN, CONF_BANK_CAPACITY_AH,
     CONF_BATTERY_TEMPERATURE_ENTITY, CONF_BATTERY_TRACKING,
     CONF_CHARGE_EFFICIENCY, CONF_DEVADDR, CONF_HOST, CONF_INVERTER_EFFICIENCY,
     CONF_INVERTER_IDLE_W, CONF_PINNED_HOLD_MIN, CONF_PLATEAU_TOLERANCE_V,
     CONF_TAIL_CURRENT_FRACTION, DEFAULT_ABSORPTION_CHARGE_EFFICIENCY,
+    DEFAULT_LOW_SOC_CHARGE_EFFICIENCY,
     DEFAULT_ABSORPTION_HOLD_MIN,
     DEFAULT_BANK_CAPACITY_AH, DEFAULT_BATTERY_TRACKING,
     DEFAULT_CHARGE_EFFICIENCY, DEFAULT_DEVADDR,
@@ -87,6 +88,12 @@ class TommatechLocalOptionsFlow(OptionsFlow):
                         domain="sensor", device_class=SensorDeviceClass.TEMPERATURE
                     )
                 ),
+                vol.Optional(
+                    CONF_LOW_SOC_CHARGE_EFFICIENCY,
+                    default=options.get(
+                        CONF_LOW_SOC_CHARGE_EFFICIENCY, DEFAULT_LOW_SOC_CHARGE_EFFICIENCY
+                    ),
+                ): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=1.0)),
                 vol.Optional(
                     CONF_CHARGE_EFFICIENCY,
                     default=options.get(CONF_CHARGE_EFFICIENCY, DEFAULT_CHARGE_EFFICIENCY),

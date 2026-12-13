@@ -43,12 +43,12 @@ underestimating the drain is the dangerous direction.
 
 How much of the charge is stored
 --------------------------------
-Not a constant share. Below the absorption setpoint nearly all of it is; at
-the setpoint a growing share drives gassing and recombination instead. With
-one efficiency for both, the reference counter ran a few Ah high on every
-sunny day yet balanced over an overcast month. The error tracked time spent
-at the setpoint, not elapsed time or total charge. So the plateau stages get
-their own, lower efficiency.
+Not a constant share. Well below full nearly all of it is; as the bank fills,
+and most of all at the setpoint near full, a growing share drives gassing and
+recombination instead. A single figure got each regime wrong in turn: tuned
+on a bank that lived at 70-100 %, it ran a few Ah high on every sunny day,
+and after two winter weeks at 35-65 % it read about 20 points low. So the
+efficiency follows the counter's own state of charge (EFFICIENCY_LOW_SOC).
 
 Drift is bounded only on days that earn a re-zero: the integral is reset to
 100% at the end of absorption, when the bank is full by definition. A run of
@@ -115,6 +115,21 @@ MAX_SAMPLE_GAP_S = 60.0
 # least-biased estimate. Longer gaps, and anything across a restart, are
 # still dropped: a cloud or a large load can come and go inside them.
 MAX_BRIDGE_GAP_S = 900.0
+
+# Charge efficiency follows how full the bank is. At or below the low mark the
+# bank stores almost all of its charge current (low_soc_charge_efficiency);
+# from the high mark up it stores charge_efficiency, or at the setpoint
+# absorption_charge_efficiency; in between it moves linearly. Calibrated on the
+# reference bank, which balanced at 0.90 / 0.75 while it lived at 70-100 %,
+# then read ~20 points low after two weeks of cycling at 35-65 %.
+#
+# The plateau figure is gated on charge, not on stage alone: a cold bank, or a
+# generator charging hard, reaches the setpoint at 55-65 %, where nearly all
+# of the current is still stored. And because the counter's own reading picks
+# the efficiency, an error damps instead of compounding: a counter reading low
+# credits charge generously, one reading high sparingly.
+EFFICIENCY_LOW_SOC = 60.0
+EFFICIENCY_HIGH_SOC = 85.0
 
 # A stage change must persist this long before it is committed. The reference
 # unit does not hold its bulk setpoint tightly — it wanders roughly +/-0.3 V and
@@ -214,18 +229,26 @@ class BatteryConfig:
 
     capacity_ah: float = 400.0
     # Coulombic (not energy) efficiency — we count amp-hours, not watt-hours.
-    # Lead-acid returns roughly 0.90 of the charge put in while bulk charging;
-    # the re-zero at absorption absorbs whatever this gets wrong.
+    # How much of it is stored depends on how full the bank is; see
+    # EFFICIENCY_LOW_SOC for how these three combine.
+    #
+    # Bulk charging from EFFICIENCY_HIGH_SOC up: lead-acid stores roughly 0.90
+    # of the charge put in there.
     charge_efficiency: float = 0.90
-    # The same, while the bank sits at its absorption or float setpoint. Near
-    # full, a growing share of the current drives gassing and (in gel and AGM)
-    # oxygen recombination instead of storing charge. Booked at the bulk
-    # figure, the reference counter ran about 4 Ah high per sunny day, and
-    # reached its ceiling while the bank was still taking 9-12 A. 0.75 is
-    # fitted on the reference bank, together with gap bridging
-    # (MAX_BRIDGE_GAP_S): it took a three-day run of sunny re-zeros to within
-    # ~1 Ah, and a month of mostly overcast days to within ~10 Ah.
+    # The same, while the bank sits at its absorption or float setpoint from
+    # EFFICIENCY_HIGH_SOC up. Near full, a growing share of the current drives
+    # gassing and (in gel and AGM) oxygen recombination instead of storing
+    # charge. Booked at the bulk figure, the reference counter ran about 4 Ah
+    # high per sunny day, and reached its ceiling while the bank was still
+    # taking 9-12 A. 0.75 is fitted on the reference bank, together with gap
+    # bridging (MAX_BRIDGE_GAP_S): it took a three-day run of sunny re-zeros to
+    # within ~1 Ah, and a month of mostly overcast days to within ~10 Ah.
     absorption_charge_efficiency: float = 0.75
+    # At or below EFFICIENCY_LOW_SOC, where very little goes into gassing. At
+    # a flat 0.90, two weeks of winter cycling at 35-65 % left the reference
+    # counter reading ~20 points low; 0.98 closes that gap without moving the
+    # sunny re-zeros 0.75 was fitted on by more than ~1.5 Ah.
+    low_soc_charge_efficiency: float = 0.98
     # DC->AC conversion efficiency and the inverter's own housekeeping draw,
     # used to reconstruct discharge from the load. The idle draw is also taken
     # off the charge reading, which includes it. Both are deliberately
@@ -486,14 +509,23 @@ class BatteryTracker:
         return -max(discharge_current, balance_a)
 
     def _charge_efficiency(self) -> float:
-        """The bulk figure below the setpoints, the plateau figure on them.
+        """Share of the charge current stored, at the counter's current SOC.
 
-        Follows the committed stage, so a load-step dip off the plateau does
-        not flip it back and forth.
+        See EFFICIENCY_LOW_SOC. The plateau test follows the committed stage,
+        so a load-step dip off the setpoint does not flip it back and forth.
         """
-        if self._stage in (STAGE_ABSORPTION, STAGE_FLOAT):
-            return self.config.absorption_charge_efficiency
-        return self.config.charge_efficiency
+        cfg = self.config
+        soc = 0.0 if self._ah is None else self._ah / cfg.capacity_ah * 100.0
+        if soc >= EFFICIENCY_HIGH_SOC:
+            if self._stage in (STAGE_ABSORPTION, STAGE_FLOAT):
+                return cfg.absorption_charge_efficiency
+            return cfg.charge_efficiency
+        if soc <= EFFICIENCY_LOW_SOC:
+            return cfg.low_soc_charge_efficiency
+        share = (soc - EFFICIENCY_LOW_SOC) / (EFFICIENCY_HIGH_SOC - EFFICIENCY_LOW_SOC)
+        return cfg.low_soc_charge_efficiency + share * (
+            cfg.charge_efficiency - cfg.low_soc_charge_efficiency
+        )
 
     def _classify(
         self,

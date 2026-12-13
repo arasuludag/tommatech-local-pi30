@@ -39,10 +39,16 @@ FLOAT = 53.6
 DAY = date(2026, 8, 16)
 
 
-def make_tracker(**overrides) -> BatteryTracker:
-    config = BatteryConfig(capacity_ah=400.0, charge_efficiency=0.9, **overrides)
-    tracker = BatteryTracker(config)
-    tracker.seed_percent(50.0)
+def make_tracker(soc: float = 50.0, **overrides) -> BatteryTracker:
+    """A tracker at `soc`. Charge is stored at a flat 0.9 below the plateau
+    unless a test opts into the low-SOC efficiency, so each test keeps
+    measuring its own concern."""
+    params = {
+        "capacity_ah": 400.0, "charge_efficiency": 0.9,
+        "low_soc_charge_efficiency": 0.9, **overrides,
+    }
+    tracker = BatteryTracker(BatteryConfig(**params))
+    tracker.seed_percent(soc)
     return tracker
 
 
@@ -119,14 +125,56 @@ def test_plateau_charge_uses_the_absorption_efficiency():
     recombination rather than storage. Booked at the bulk efficiency, it ran
     the reference counter about 4 Ah high per sunny day.
 
-    20 A for an hour: the first 30 s are still the uncommitted stage, at 0.9,
-    the rest is committed Absorption, at 0.75.
+    20 A for an hour from 90 %: the first 30 s are still the uncommitted
+    stage, at 0.9, the rest is committed Absorption, at 0.75.
     """
-    tracker = make_tracker(absorption_charge_efficiency=0.75)
+    tracker = make_tracker(soc=90.0, absorption_charge_efficiency=0.75)
     feed(tracker, seconds=3600, voltage=BULK, charge=20.0)
     assert tracker.stage == STAGE_ABSORPTION
-    expected = 200.0 + 20.0 * (0.9 * 30 + 0.75 * 3570) / 3600
+    expected = 360.0 + 20.0 * (0.9 * 30 + 0.75 * 3570) / 3600
     assert abs(tracker.amp_hours - expected) < 0.06, tracker.amp_hours
+
+
+def test_plateau_below_85_percent_uses_the_bulk_curve():
+    """A cold bank, or a generator charging hard, reaches the setpoint well
+    before it is full: at 55-65 % on the reference bank. That is still bulk
+    as far as storage goes, and booking it at the plateau figure ran the
+    counter low."""
+    tracker = make_tracker(
+        soc=55.0, low_soc_charge_efficiency=0.98, absorption_charge_efficiency=0.75
+    )
+    feed(tracker, seconds=120, voltage=BULK, charge=20.0)
+    assert tracker.stage == STAGE_ABSORPTION
+    assert tracker.net_power_w == round(20.0 * 0.98 * BULK, 1)
+
+
+def test_low_soc_bulk_charge_is_almost_all_stored():
+    """Well below full, lead-acid stores nearly all of its charge current.
+    Booked at 0.9 for two weeks of 35-65 % cycling, the reference counter
+    ended up reading roughly 20 points low."""
+    tracker = make_tracker(soc=40.0, low_soc_charge_efficiency=0.98)
+    feed(tracker, seconds=3600, voltage=52.0, charge=20.0)
+    assert tracker.amp_hours == 179.6, "160 Ah + 20 A x 0.98"
+
+
+def test_bulk_efficiency_ramps_between_60_and_85_percent():
+    tracker = make_tracker(soc=72.5, low_soc_charge_efficiency=0.98)
+    tracker.update(voltage=52.0, charge_current=10.0, discharge_current=0.0,
+                   bulk_setpoint=BULK, float_setpoint=FLOAT,
+                   now_monotonic=0.0, now_local_date=DAY)
+    assert tracker.net_power_w == round(10.0 * 0.94 * 52.0, 1), "halfway: 0.94"
+
+
+def test_bulk_efficiency_above_85_percent_is_the_charge_efficiency():
+    tracker = make_tracker(soc=90.0, low_soc_charge_efficiency=0.98)
+    tracker.update(voltage=52.0, charge_current=10.0, discharge_current=0.0,
+                   bulk_setpoint=BULK, float_setpoint=FLOAT,
+                   now_monotonic=0.0, now_local_date=DAY)
+    assert tracker.net_power_w == round(10.0 * 0.90 * 52.0, 1)
+
+
+def test_low_soc_efficiency_defaults_to_098():
+    assert BatteryConfig().low_soc_charge_efficiency == 0.98
 
 
 def test_bulk_charge_keeps_the_charge_efficiency():
@@ -137,7 +185,7 @@ def test_bulk_charge_keeps_the_charge_efficiency():
 
 
 def test_float_charge_uses_the_absorption_efficiency():
-    tracker = make_tracker(absorption_charge_efficiency=0.75)
+    tracker = make_tracker(soc=90.0, absorption_charge_efficiency=0.75)
     end = feed(tracker, seconds=600, voltage=BULK, charge=20.0)
     feed(tracker, seconds=120, voltage=FLOAT, charge=5.0, start=end + 5)
     assert tracker.stage == STAGE_FLOAT

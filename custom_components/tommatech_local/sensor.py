@@ -274,6 +274,7 @@ class BatterySocSensor(InverterSensor):
             "capacity_ah": battery.config.capacity_ah,
             "charge_efficiency": battery.config.charge_efficiency,
             "absorption_charge_efficiency": battery.config.absorption_charge_efficiency,
+            "low_soc_charge_efficiency": battery.config.low_soc_charge_efficiency,
         }
 
 

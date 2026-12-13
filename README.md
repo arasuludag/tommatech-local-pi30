@@ -80,14 +80,25 @@ counter integrates
 
     battery_in = (charge_current - inverter_idle_w / battery_voltage) * efficiency
 
-`efficiency` is `charge_efficiency` (default 0.90) while the bank charges below
-its setpoints, and `absorption_charge_efficiency` (default 0.75) while the
-stage is Absorption or Float. Near full, a growing share of the current goes
-into gassing and recombination rather than stored charge. With one figure for
-both, the reference counter balanced over an overcast month but ran about
-4 Ah high per sunny day, and reached its ceiling with 9-12 A still going in.
-The error tracked time spent at the setpoint, not elapsed time or total
-charge.
+`efficiency` follows the counter's own state of charge, because how much of
+the current a lead-acid bank stores depends on how full it is:
+
+| Counted SOC | Bulk | At the absorption/float setpoint |
+| --- | --- | --- |
+| 60 % or less | `low_soc_charge_efficiency` (0.98) | same |
+| 60-85 % | linear from 0.98 to 0.90 | same |
+| 85 % and up | `charge_efficiency` (0.90) | `absorption_charge_efficiency` (0.75) |
+
+Near full, a growing share of the current goes into gassing and recombination
+rather than stored charge. A single figure got each regime wrong in turn. On a
+bank living at 70-100 %, 0.90 everywhere ran the reference counter about 4 Ah
+high per sunny day and reached its ceiling with 9-12 A still going in. After
+two winter weeks at 35-65 %, 0.90 below the setpoint left it reading about 20
+points low. The setpoint figure is gated on charge too, because a cold bank or
+a generator charging hard reaches the setpoint at 55-65 %, where nearly all
+the current is still stored. Since the counter's own reading picks the
+efficiency, an error damps rather than compounds: a counter reading low
+credits charge generously, one reading high sparingly.
 
 MPPT and conversion losses are not subtracted, because nothing pins them down
 at high power; expect a smaller residual drift, still optimistic. The
@@ -108,8 +119,9 @@ So discharge is reconstructed from the energy balance instead:
 
 Where the reconstruction and the ammeter disagree, the larger drain wins —
 underestimating the drain is the dangerous direction. `inverter_efficiency`,
-`inverter_idle_w` and `absorption_charge_efficiency` are the fitted parameters
-in the counter; trim them against `last_calibration_error_ah` at each re-zero.
+`inverter_idle_w`, `absorption_charge_efficiency` and
+`low_soc_charge_efficiency` are the fitted parameters in the counter; trim
+them against `last_calibration_error_ah` at each re-zero.
 
 The one exception is **Line mode** (QMOD `L`): with the grid, a generator or a
 vehicle's V2L outlet on the AC input, the inverter passes that input straight
@@ -187,8 +199,9 @@ Two things keep that visible:
   published as `last_calibration_error_ah`. It is the measurement to trim
   the efficiencies and `inverter_idle_w` against, instead of guessing from
   overnight voltage. An error that grows with sunny days points at
-  `absorption_charge_efficiency`; one that grows with elapsed time whatever
-  the weather points at `inverter_idle_w`.
+  `absorption_charge_efficiency`; one that grows over stretches spent well
+  below full points at `low_soc_charge_efficiency`; one that grows with
+  elapsed time whatever the weather points at `inverter_idle_w`.
 
 Until a re-zero has happened recently (`last_calibrated`), treat the counter as
 an estimate that is probably high.
@@ -239,8 +252,9 @@ different PI30 unit:
 - Otherwise set the bank capacity under **Configure** and review the other tunables.
   If a temperature sensor sits on or next to the bank, pick it there too (see
   **Cold banks**).
-  Trim `absorption_charge_efficiency`, `inverter_efficiency` and
-  `inverter_idle_w` against `last_calibration_error_ah` at each re-zero.
+  Trim `absorption_charge_efficiency`, `low_soc_charge_efficiency`,
+  `inverter_efficiency` and `inverter_idle_w` against
+  `last_calibration_error_ah` at each re-zero.
 - Check your charge reading the same way before relying on it: average PV
   minus AC output minus battery charge power over an hour of steady charging.
   A residual near zero means the reading is derived from PV and load, as on the
