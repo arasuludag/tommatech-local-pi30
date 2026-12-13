@@ -64,9 +64,12 @@ AVAILABILITY_GRACE = 90  # seconds
 # before it drops it itself: 40 s to 9 minutes, about 11 times a day, on the
 # reference unit. Until then the session looks healthy, so every entity holds
 # a frozen value and the grace above never starts. A session with no reply
-# for this long is closed here instead; the dongle re-dials on the next
-# announce, which took 10-25 s on the reference unit.
-STALL_TIMEOUT = 30.0  # seconds without a forwarded reply
+# for this long is closed here instead, and the dongle re-dials on the next
+# announce. Not sooner: silences under a minute recovered by themselves on the
+# reference unit, and once sessions were being closed after 30 s, about a
+# quarter of reconnects took between 1 and 14 minutes, long enough for
+# entities to go unavailable about twice a day.
+STALL_TIMEOUT = 90.0  # seconds without a forwarded reply
 STALL_CHECK_EVERY = 5.0
 
 

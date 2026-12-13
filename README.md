@@ -22,9 +22,11 @@ falls back to its configured cloud server by itself — automatic failover.
 The dongle sometimes stops answering while keeping its TCP session open, for
 anything from 40 s to 9 minutes on the reference unit, before it drops the
 session itself. Entities would sit on frozen values all that time, so a session
-with no reply for 30 s (`STALL_TIMEOUT` in `coordinator.py`) is closed from
-this side and the dongle re-dials on the next announce, typically within
-10-25 s. Entities hold their last values across a reconnect for up to 90 s.
+with no reply for 90 s (`STALL_TIMEOUT` in `coordinator.py`) is closed from
+this side and the dongle re-dials on the next announce, usually within 10-25 s
+but occasionally after several minutes. Shorter silences recover by themselves,
+so the limit stays above them. Entities hold their last values across a
+reconnect for up to 90 s.
 
 ## Entities
 
