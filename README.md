@@ -20,13 +20,14 @@ The redirect is transient: if HA stops announcing (host down), the dongle
 falls back to its configured cloud server by itself — automatic failover.
 
 The dongle sometimes stops answering while keeping its TCP session open, for
-anything from 40 s to 9 minutes on the reference unit, before it drops the
-session itself. Entities would sit on frozen values all that time, so a session
-with no reply for 90 s (`STALL_TIMEOUT` in `coordinator.py`) is closed from
-this side and the dongle re-dials on the next announce, usually within 10-25 s
-but occasionally after several minutes. Shorter silences recover by themselves,
-so the limit stays above them. Entities hold their last values across a
-reconnect for up to 90 s.
+anything from 40 s to 9 minutes on the reference unit, then drops the session
+itself and re-dials within 10-25 s. While it is silent, only a QPIGS probe goes
+out, at intervals doubling from 5 to 30 s, and the full poll round resumes with
+the first reply. Entities hold their last values for 90 s after the last reply,
+then go unavailable until replies resume, so frozen values never pass for live
+ones. The session is closed from this side only after 15 minutes of silence
+(`STALL_TIMEOUT` in `coordinator.py`): closed after 30-90 s instead, the
+dongle took 3 to 29 minutes to come back.
 
 ## Entities
 
