@@ -408,6 +408,8 @@ class BatteryTracker:
         gap: float | None = None
         if self._last_ts is not None:
             gap = now_monotonic - self._last_ts
+            if gap > MAX_SAMPLE_GAP_S:
+                self._discount_unobserved(gap)
         self._last_ts = now_monotonic
 
         if voltage is None or charge_current is None or discharge_current is None:
@@ -447,6 +449,20 @@ class BatteryTracker:
         self._check_absorption_complete(charge_current, now_monotonic)
 
     # -- internals -----------------------------------------------------
+    def _discount_unobserved(self, gap: float) -> None:
+        """Push every hold timer forward across a gap in the samples.
+
+        A hold is evidence only for the time it was watched. Counted across a
+        gap, the first sample after the collector came back could complete a
+        15-minute tail hold, and re-zero the counter, on minutes nobody saw:
+        on the reference system it did, six minutes into a hold that had only
+        just begun. The same goes for the stage debounce and the pinned hold.
+        """
+        for name in ("_tail_since", "_break_since", "_stage_since", "_pending_since"):
+            value = getattr(self, name)
+            if value is not None:
+                setattr(self, name, value + gap)
+
     def _net_current(
         self,
         voltage: float,

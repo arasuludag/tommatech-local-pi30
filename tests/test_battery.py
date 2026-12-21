@@ -469,6 +469,22 @@ def test_voltage_pinned_requires_hold():
     assert tracker.voltage_pinned is True
 
 
+def test_unobserved_time_does_not_pin_the_voltage():
+    tracker = make_tracker(pinned_hold_s=600.0)
+    end = feed(tracker, seconds=120, voltage=BULK, charge=20.0)
+    feed(tracker, seconds=0, voltage=BULK, charge=20.0, start=end + 900)
+    assert tracker.voltage_pinned is False, "2 watched minutes, not 10"
+
+
+def test_unobserved_time_does_not_commit_a_pending_stage():
+    tracker = make_tracker()
+    end = feed(tracker, seconds=60, voltage=52.0, charge=20.0)
+    assert tracker.stage == STAGE_BULK
+    feed(tracker, seconds=0, voltage=BULK, charge=20.0, start=end + 5)
+    feed(tracker, seconds=0, voltage=BULK, charge=20.0, start=end + 300)
+    assert tracker.stage == STAGE_BULK, "two samples are not 30 s of absorption"
+
+
 # -- absorption --------------------------------------------------------
 def test_absorption_completes_on_tail_current():
     tracker = make_tracker(absorption_hold_s=900.0, tail_current_fraction=0.02)
@@ -480,6 +496,20 @@ def test_absorption_completes_on_tail_current():
     assert tracker.absorption_complete_today is True
     assert tracker.soc_percent == 100.0, "completion re-zeroes the counter"
     assert tracker.calibrated is True
+
+
+def test_unobserved_time_does_not_count_toward_the_tail_hold():
+    """Seen live: the collector went quiet a few minutes into a tail hold and
+    came back six minutes later, and the first sample after the gap completed
+    the hold and re-zeroed the counter. Only watched time at the tail is
+    evidence that the bank is full."""
+    tracker = make_tracker(absorption_hold_s=900.0, tail_current_fraction=0.02)
+    end = feed(tracker, seconds=1800, voltage=BULK, charge=30.0)
+    end = feed(tracker, seconds=300, voltage=BULK, charge=6.0, start=end + 5)
+    end = feed(tracker, seconds=60, voltage=BULK, charge=6.0, start=end + 720)
+    assert tracker.absorption_complete_today is False, "6 watched minutes, not 15"
+    feed(tracker, seconds=600, voltage=BULK, charge=6.0, start=end + 5)
+    assert tracker.absorption_complete_today is True
 
 
 def test_absorption_does_not_complete_below_plateau():

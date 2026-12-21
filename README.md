@@ -169,7 +169,9 @@ occasionally overshoots. Three things absorb that: the plateau tolerance
 defaults to 0.35 V, stage changes are debounced for 30 s, and an excursion —
 either off the plateau (180 s) or above the tail current (90 s) — is credited
 back to the hold rather than resetting it, so the hold measures real
-at-plateau-at-tail seconds.
+at-plateau-at-tail seconds. Time with no samples counts for nothing: after a
+collector drop every hold resumes where it stopped, so the first sample back
+cannot complete a hold, or re-zero the counter, on minutes nobody saw.
 
 Tunables live in the integration's **Configure** dialog (bank capacity, charge
 efficiencies, tail-current fraction, plateau tolerance, hold times) and apply
