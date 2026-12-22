@@ -19,15 +19,15 @@ mode). This integration:
 The redirect is transient: if HA stops announcing (host down), the dongle
 falls back to its configured cloud server by itself — automatic failover.
 
-The dongle sometimes stops answering while keeping its TCP session open, for
-anything from 40 s to 9 minutes on the reference unit, then drops the session
-itself and re-dials within 10-25 s. While it is silent, only a QPIGS probe goes
-out, at intervals doubling from 5 to 30 s, and the full poll round resumes with
-the first reply. Entities hold their last values for 90 s after the last reply,
-then go unavailable until replies resume, so frozen values never pass for live
-ones. The session is closed from this side only after 15 minutes of silence
-(`STALL_TIMEOUT` in `coordinator.py`): closed after 30-90 s instead, the
-dongle took 3 to 29 minutes to come back.
+The dongle sometimes stops answering while keeping its TCP session open: about
+11 times a day on the reference unit, whatever the load. Left alone it can stay
+silent for many minutes before it drops the session itself, so a session with
+no reply for 30 s (`STALL_TIMEOUT` in `coordinator.py`) is closed from this
+side, and the dongle re-dials on the next announce. Most are back within a
+minute; a bad stall can take several. Longer limits were tried and cost more
+data: at most 18 minutes a day were lost at 30 s, up to 39 at 90 s and over an
+hour at 15 minutes. Entities hold their last values for 90 s after the last
+reply, then go unavailable, so frozen values never pass for live ones.
 
 ## Entities
 

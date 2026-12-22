@@ -58,24 +58,17 @@ BATTERY_STORAGE_VERSION = 1
 BATTERY_SAVE_DELAY = 60
 # Entities hold their last values this long after the last reply, then go
 # unavailable. Measured from the reply rather than the connection: the
-# collector sometimes stops answering while keeping its session open, for
-# 40 s to 9 minutes on the reference unit, and frozen values must not pass for
-# live ones. A brief silence or a quick re-dial rides through on last values.
+# collector sometimes stops answering while keeping its session open, and
+# frozen values must not pass for live ones. A brief silence or a quick
+# re-dial rides through on last values.
 AVAILABILITY_GRACE = 90  # seconds
-# A collector that has stopped answering is probed rather than polled: only
-# QPIGS goes out, at intervals doubling from the first to the max, until any
-# reply comes back and the full round resumes. Nothing is coming back anyway,
-# and a full round would keep a request in flight almost constantly, each one
-# waiting out REQUEST_TIMEOUT, while the collector is trying to recover.
-SILENT_PROBE_FIRST = 5.0   # seconds
-SILENT_PROBE_MAX = 30.0
-# A session with no reply for this long is closed here as a last resort, and
-# the dongle re-dials on the next announce. Only as a last resort: on the
-# reference unit a session the dongle dropped itself was back within 10-25 s,
-# while one closed from this side after 30-90 s of silence took 3 to 29
-# minutes to come back. Closing early turned short silences into long
-# outages.
-STALL_TIMEOUT = 900.0  # seconds without a forwarded reply
+# A session with no reply for this long is closed here, and the dongle re-dials
+# on the next announce. Left alone it can sit silent for minutes before it
+# drops the session itself. Three limits ran on the reference unit, at about
+# 11 stalls a day each: 30 s cost at most 18 minutes a day without data, 90 s
+# up to 39, and 15 minutes over an hour. A bad stall can still take minutes to
+# re-dial after the close, but waiting longer first only adds to it.
+STALL_TIMEOUT = 30.0  # seconds without a forwarded reply
 STALL_CHECK_EVERY = 5.0
 
 
@@ -186,12 +179,7 @@ class InverterCoordinator:
         self._last_poll: dict[str, float] = {}
         self._startup_done = False
         self._last_reply: float | None = None
-        self._replies = 0
         self._session_started = 0.0
-        # Seconds between QPIGS probes while the collector is silent; None
-        # while it answers and the full round runs (see SILENT_PROBE_FIRST).
-        self._probe_every: float | None = None
-        self._next_probe = 0.0
 
     def entities_available(self) -> bool:
         """True while the last reply is fresh (see AVAILABILITY_GRACE).
@@ -206,7 +194,6 @@ class InverterCoordinator:
     def _note_reply(self) -> None:
         """Any forwarded reply proves the link, even one too late for its query."""
         self._last_reply = time.monotonic()
-        self._replies += 1
 
     # -- lifecycle ----------------------------------------------------
     async def async_start(self) -> None:
@@ -309,7 +296,6 @@ class InverterCoordinator:
         self.data["connected"] = True
         self._startup_done = False
         self._session_started = time.monotonic()
-        self._probe_every = None
         writer.write(build_heartbeat(self._next_tid(), HEARTBEAT_EVERY))
         await writer.drain()
         poll_task = self.hass.loop.create_task(self._poll_loop())
@@ -343,8 +329,8 @@ class InverterCoordinator:
             pass
 
     async def _stall_watchdog(self, writer) -> None:
-        """Close a session the collector has stopped answering on, as a last
-        resort (see STALL_TIMEOUT).
+        """Close a session the collector has stopped answering on (see
+        STALL_TIMEOUT).
 
         Closing it ends _read_loop, which tears the session down exactly as a
         drop from the dongle's side would, so the announcer takes over.
@@ -393,25 +379,13 @@ class InverterCoordinator:
                         await asyncio.sleep(0.3)
                     self._startup_done = True
                 now = time.monotonic()
-                if self._probe_every is not None:
-                    # Silent collector: one QPIGS probe when it falls due.
-                    # Dispatch either way so entities notice the data going
-                    # stale (see AVAILABILITY_GRACE).
-                    if now >= self._next_probe:
-                        await self._probe()
-                        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
-                    await asyncio.sleep(0.5)
-                    continue
                 due = [
                     cmd for cmd, interval in POLL_INTERVALS.items()
                     if now - self._last_poll.get(cmd, 0) >= interval
                 ]
                 for cmd in due:
-                    answered = await self._poll_one(cmd)
+                    await self._poll_one(cmd)
                     self._last_poll[cmd] = time.monotonic()
-                    if not answered:
-                        self._start_probing()
-                        break
                     await asyncio.sleep(0.3)  # pace the RS485 bus
                 if due:
                     async_dispatcher_send(self.hass, SIGNAL_UPDATE)
@@ -421,36 +395,16 @@ class InverterCoordinator:
         except Exception:  # noqa: BLE001
             _LOGGER.exception("poll loop died")
 
-    def _start_probing(self) -> None:
-        self._probe_every = SILENT_PROBE_FIRST
-        self._next_probe = time.monotonic() + self._probe_every
-        _LOGGER.info("Collector stopped answering; probing instead of polling")
-
-    async def _probe(self) -> None:
-        """One QPIGS; resume the full round if it is answered, else wait longer."""
-        answered = await self._poll_one("QPIGS")
-        self._last_poll["QPIGS"] = time.monotonic()
-        if answered:
-            self._probe_every = None
-            _LOGGER.info("Collector answering again; polling resumed")
-            return
-        self._probe_every = min(self._probe_every * 2, SILENT_PROBE_MAX)
-        self._next_probe = time.monotonic() + self._probe_every
-
-    async def _poll_one(self, cmd: str) -> bool:
-        """Send one query and file its reply. True if the collector answered,
-        even with a NAK or a reply to an earlier query."""
+    async def _poll_one(self, cmd: str) -> None:
         wire_cmd = cmd
         year = datetime.now().year
         if cmd == "QEY":
             wire_cmd = f"QEY{year}"
         elif cmd == "QLY":
             wire_cmd = f"QLY{year}"
-        replies_before = self._replies
         raw = await self._query(wire_cmd)
-        answered = self._replies != replies_before
         if raw is None:
-            return answered
+            return
         if cmd == "QPIGS":
             parsed = _parse_fields(raw, QPIGS_FIELDS)
             parts = raw.split()
@@ -486,7 +440,6 @@ class InverterCoordinator:
             values = _parse_int_list(raw)
             if values:
                 self.data["AC_CHARGE_CURRENTS"] = values
-        return answered
 
     def _update_battery(self, gs: dict[str, float]) -> None:
         """Feed one QPIGS sample to the charge tracker (see battery.py)."""
